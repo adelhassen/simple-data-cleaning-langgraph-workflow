@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).parent.parent
 class DataState(TypedDict):
     csv_path: str
     df: pd.DataFrame
-    action: Literal["clean_missing", "remove_outliers", "both"]
+    action: Literal["clean_missing", "remove_outliers", "both", "none"]
     summary: str
 
 
@@ -69,6 +69,9 @@ def reasoning_node(state: DataState) -> DataState:
         "You are a data science assistant. "
         "Given this dataset summary, decide which single action is most appropriate: "
         "'clean_missing', 'remove_outliers', or 'both'.\n\n"
+        "If the dataset has only missing values, choose 'clean_missing'.\n"
+        "If the dataset has only outliers, choose 'remove_outliers'.\n"
+        "If the dataset has both missing values and outliers, choose 'both'.\n"
         f"{state['summary']}\n\n"
         "Respond only with one of: clean_missing, remove_outliers, both."
     )
@@ -83,7 +86,7 @@ def handle_missing_values(state: DataState) -> DataState:
     """Fill missing numeric values with the column mean."""
     df = state["df"].copy()
     for col in df.select_dtypes(include="number").columns:
-        df[col] = df[col].fillna(df[col].mean())
+        df[col] = df[col].fillna(df[col].median())
     state["df"] = df
     return state
 
@@ -102,6 +105,12 @@ def remove_outliers(state: DataState) -> DataState:
         df = df[(df[col] >= lower_bound) & (df[col] <= upper_bound)]
     
     state["df"] = df
+    return state
+
+def both(state: DataState) -> DataState:
+    """Fill missing numericvalues and remove outliers using IQR method."""
+    state = handle_missing_values(state)
+    state = remove_outliers(state)
     return state
 
 
@@ -125,6 +134,7 @@ def route_action(state: DataState) -> str:
     mapping = {
         "clean_missing": "handle_missing_values",
         "remove_outliers": "remove_outliers",
+        "both": "both",
         "none": "describe_data",
     }
     return mapping.get(state["action"], "describe_data")
@@ -141,6 +151,7 @@ workflow.add_node("summarize_data", summarize_data)
 workflow.add_node("reasoning_node", reasoning_node)
 workflow.add_node("handle_missing_values", handle_missing_values)
 workflow.add_node("remove_outliers", remove_outliers)
+workflow.add_node("both", both)
 workflow.add_node("describe_data", describe_data)
 workflow.add_node("output_results", output_results)
 
@@ -150,10 +161,12 @@ workflow.add_edge("summarize_data", "reasoning_node")
 workflow.add_conditional_edges("reasoning_node", route_action, {
     "handle_missing_values": "handle_missing_values",
     "remove_outliers": "remove_outliers",
+    "both": "both",
     "describe_data": "describe_data",
 })
 workflow.add_edge("handle_missing_values", "describe_data")
 workflow.add_edge("remove_outliers", "describe_data")
+workflow.add_edge("both", "describe_data")
 workflow.add_edge("describe_data", "output_results")
 workflow.add_edge("output_results", END)
 
@@ -184,7 +197,7 @@ if __name__ == "__main__":
     save_graph_visualization()
     
     # Run the workflow
-    csv_path = str(PROJECT_ROOT / "data" / "missing.csv")
+    csv_path = str(PROJECT_ROOT / "data" / "missing_and_outliers.csv")
     init_state: DataState = {
         "csv_path": csv_path,
         "df": None,
